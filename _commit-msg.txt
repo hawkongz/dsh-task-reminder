@@ -1,0 +1,18 @@
+fix: 兼容 DSH 0.3 的 uiSession.sessionStatus 独立服务（1.6.6）
+
+DSH 0.2.3 起把会话状态快照拆成独立服务 `uiSession.sessionStatus`（Cordis 的
+嵌套服务名）。浏览器半侧此前直接读 `ctx.uiSession.sessionStatus`，在 0.3.0-rc.1
+上被 inject 校验拒绝，整个 client 模块加载失败 —— 插件页报「本页面的插件未能
+完成同步」，设置页 / 弹窗 / 提示音全部消失（宿主半侧仍在跑，看起来像已启用）。
+
+改为运行期解析来源（resolveSessionStatus）：
+- DSH 0.2.3+：用不查 inject 的 `ctx.get('uiSession.sessionStatus')` 取独立服务，
+  严格模式取不到时再问一次非严格模式；
+- DSH 0.2.2 及更早：退回 `uiSession` 上的同名字段；
+- 两代都没有：返回 undefined，第三条通道跳过，另外两条不受影响。
+
+没有把 `uiSession.sessionStatus` 写进 `inject`：0.2.2 及更早没有这个服务，
+声明成必需依赖会让插件永远停在未激活。
+
+自检：契约补 6 条（两代形态 + 非严格兜底 + 都取不到 + ctx.get 抛错 + 无 ctx.get），
+三套共 679 条全绿。版本 1.6.6（package.json / PLUGIN_VERSION / PLUGIN_BUILD）。

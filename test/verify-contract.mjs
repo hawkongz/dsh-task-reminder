@@ -214,6 +214,29 @@ check('渲染侧 isNewerVersion 只在严格更高时说有新版（预发布 < 
 	page.isNewerVersion('1.7.0', '1.6.0') === true && page.isNewerVersion('1.6.0', '1.6.0') === false
 	&& page.isNewerVersion('1.7.0-beta.1', '1.7.0') === false && page.isNewerVersion('1.7.0', '1.7.0-beta.1') === true);
 
+// ---------------------------------------------------------------------------
+// 四、会话状态快照的来源：DSH 0.2.2 是 `uiSession` 上的普通字段，0.2.3 起是独立服务
+// `uiSession.sessionStatus`（Cordis 的嵌套服务名）。新宿主上直接读字段会被 inject 校验
+// 拒绝，插件必须能从两种形态里取到同一个只读快照 —— 否则浏览器半侧整块加载失败。
+// ---------------------------------------------------------------------------
+
+console.log('');
+console.log('会话状态快照来源');
+const statusStub = { getSnapshot: () => new Map(), subscribe: () => () => {} };
+// 新宿主上读这个字段的真实表现：Cordis 的 inject 校验抛出，而不是返回 undefined。
+const modernUiSession = { get sessionStatus() { throw new Error('cannot get property "uiSession.sessionStatus" without inject'); } };
+check('0.2.2 形态：没有独立服务时退回 uiSession 上的同名字段',
+	page.resolveSessionStatus({ sessionStatus: statusStub }, () => undefined) === statusStub);
+check('0.2.3+ 形态：独立服务优先，不再读会抛 inject 错误的字段',
+	page.resolveSessionStatus(modernUiSession, (name) => (name === 'uiSession.sessionStatus' ? statusStub : undefined)) === statusStub);
+check('0.2.3+ 形态：严格模式取不到（服务还没激活）时问一次非严格模式',
+	page.resolveSessionStatus(modernUiSession, (name, strict) => (strict === false ? statusStub : undefined)) === statusStub);
+check('两代都没有：返回 undefined，第三条通道跳过而不是抛错',
+	page.resolveSessionStatus(modernUiSession, () => undefined) === undefined);
+check('ctx.get 抛错（隔离 / 未提供的部署）时退回字段，不把异常抛给 apply',
+	page.resolveSessionStatus({ sessionStatus: statusStub }, () => { throw new Error('nope'); }) === statusStub);
+check('自检桩没有 ctx.get 时也不炸（老宿主 / 桩上下文）',
+	page.resolveSessionStatus({ sessionStatus: statusStub }) === statusStub);
 console.log('');
 if (failures.length > 0) {
 	console.error(`verify-contract: ${failures.length} 项失败`);

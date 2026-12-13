@@ -433,14 +433,14 @@ function installNotificationClickRelay(scope) {
 		 * 版本号，随排障钩子暴露。必须与 package.json 的 version 一致：
 		 * 自检里有一条断言直接比这两处，版本漂了就会红。
 		 */
-		const PLUGIN_VERSION = '1.6.5';
+		const PLUGIN_VERSION = '1.6.6';
 
 		/**
 		 * 这份客户端代码的「排障代号」：改了留痕 / 跳转逻辑就 +1。
 		 * 现场只跑旧 bundle 时（设置页没刷新、profile 副本没同步），`report().build`
 		 * 会诚实地说明这点 —— 否则会拿旧代码的表现去判新代码的对错。
 		 */
-		const PLUGIN_BUILD = 'refactor-1.6.5';
+		const PLUGIN_BUILD = 'refactor-1.6.6';
 
 		/** 八个可配置项的本地持久化键（createSnapshotStore 的 persist.name）。 */
 		const NOTIFY_PERSIST_KEY = 'dsh.task-reminder.notify';
@@ -2660,12 +2660,49 @@ function installNotificationClickRelay(scope) {
 		//#endregion
 
 		/**
+		 * 取「会话状态快照」的只读来源，兼容两代宿主：
+		 *   - DSH 0.2.3 起（含 0.3）：`sessionStatus` 是独立服务 `uiSession.sessionStatus`。
+		 *     Cordis 的 Service 会拿服务名做 associate，读 `ctx.uiSession.sessionStatus`
+		 *     会被改写成「读上下文属性 uiSession.sessionStatus」，没在 `inject` 里声明就抛
+		 *     `cannot get property "uiSession.sessionStatus" without inject`。
+		 *     又不能真把它写进 `inject`：0.2.2 及更早根本没有这个服务，声明成必需依赖
+		 *     会让插件在那代宿主上永远停在未激活。所以用不查 inject 的 `ctx.get()` 取。
+		 *   - DSH 0.2.2 及更早：就是 `uiSession` 服务上的同名普通字段。
+		 * 两代取到的是同一个只读快照（getSnapshot / subscribe）。
+		 * @param uiSession - `uiSession` 服务。
+		 * @param get - `ctx.get`；自检桩可以没有。
+		 * @returns 只读快照；两代都取不到时为 undefined（第三条通道跳过，另外两条不受影响）。
+		 */
+		function resolveSessionStatus(uiSession, get) {
+			if (typeof get === 'function') {
+				try {
+					const nested = get('uiSession.sessionStatus') ?? get('uiSession.sessionStatus', false);
+					if (nested !== undefined && nested !== null) return nested;
+				} catch {
+					// 隔离 / 未提供的部署：当作没有这个服务。
+				}
+			}
+			try {
+				return uiSession?.sessionStatus;
+			} catch {
+				// 新宿主上没在 inject 里声明这个嵌套服务时，读字段会抛 inject 错误。
+				return undefined;
+			}
+		}
+
+		/**
 		 * 挂载插件：字典、八个配置 + 自定义音效元数据、完成事件订阅、前台跟踪、独立设置页。
 		 * @param ctx - 客户端根上下文。
 		 */
 		function apply(ctx) {
 			ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-task-reminder: dictionaries');
 			const t = ctx.locale.bind(NS);
+			// 第三条通道（等你回答 + 完成兜底）读的根级快照：来源随宿主换代而变，
+			// 解析规则见 resolveSessionStatus；两代都取不到时这条通道整体跳过。
+			const sessionStatus = resolveSessionStatus(
+				ctx.uiSession,
+				(name, strict) => (typeof ctx.get === 'function' ? ctx.get(name, strict) : undefined),
+			);
 
 			// 八个配置 + 自定义音效元数据：值落浏览器本地持久存储，重启后仍在；
 			// 不需要宿主设置命名空间（音频本体在 IndexedDB，不进 localStorage）。
@@ -3584,8 +3621,9 @@ function installNotificationClickRelay(scope) {
 			 * @returns 活对象；没有了则为 null。
 			 */
 			const findLiveApproval = (key) => {
+				if (sessionStatus === undefined) return null;
 				try {
-					for (const value of ctx.uiSession.sessionStatus.getSnapshot().values()) {
+					for (const value of sessionStatus.getSnapshot().values()) {
 						const interaction = value?.pendingInteraction;
 						if (interaction !== null && interaction !== undefined
 							&& interaction.kind === 'approval' && interaction.key === key) return interaction;
@@ -4303,8 +4341,8 @@ function installNotificationClickRelay(scope) {
 			// 只读观测这个根级快照，绝不订阅 user-questions/request —— 那是
 			// waterfall 应答链，旁观者插进去会干扰官方问答 UI 应答。子智能体
 			// 会话（默认关）在整条循环最前面就跳过：不记边沿、不记待答。
-			ctx.effect(() => ctx.uiSession.sessionStatus.subscribe(() => {
-				const snapshot = ctx.uiSession.sessionStatus.getSnapshot();
+			ctx.effect(() => (sessionStatus === undefined ? () => {} : sessionStatus.subscribe(() => {
+				const snapshot = sessionStatus.getSnapshot();
 				// 列表快照整个 tick 只取一次：旧实现每个会话都调一次
 				// sessions.list.getSnapshot()（50 会话 = 50 次/tick，白花）。
 				const listSnapshot = ctx.sessions.list.getSnapshot();
@@ -4377,7 +4415,7 @@ function installNotificationClickRelay(scope) {
 						questionGrace.delete(sessionId);
 					}
 				}
-			}), 'dsh-task-reminder: pending questions');
+			})), 'dsh-task-reminder: pending questions');
 
 			// 前台跟踪：标签页被切走 / 窗口失焦时 view.focused = false。
 			ctx.effect(() => {
@@ -4827,6 +4865,7 @@ function installNotificationClickRelay(scope) {
 				resolveStickyNotifications,
 				resolveNotifyLanguage,
 				resolveNotifyMode,
+				resolveSessionStatus,
 				resolveSoundChoice,
 				titleOf,
 				updatePresentation,
