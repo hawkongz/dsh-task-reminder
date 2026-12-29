@@ -229,6 +229,10 @@ check('0.2.2 形态：没有独立服务时退回 uiSession 上的同名字段',
 	page.resolveSessionStatus({ sessionStatus: statusStub }, () => undefined) === statusStub);
 check('0.2.3+ 形态：独立服务优先，不再读会抛 inject 错误的字段',
 	page.resolveSessionStatus(modernUiSession, (name) => (name === 'uiSession.sessionStatus' ? statusStub : undefined)) === statusStub);
+check('0.4.0 形态：associated 服务名用冒号（uiSession:sessionStatus）也取到快照',
+	page.resolveSessionStatus(modernUiSession, (name) => (name === 'uiSession:sessionStatus' ? statusStub : undefined)) === statusStub);
+check('0.4.0 形态：冒号名取不到时再退回旧的点号名（兼容层仍保留）',
+	page.resolveSessionStatus(modernUiSession, (name) => (name === 'uiSession.sessionStatus' ? statusStub : undefined)) === statusStub);
 check('0.2.3+ 形态：严格模式取不到（服务还没激活）时问一次非严格模式',
 	page.resolveSessionStatus(modernUiSession, (name, strict) => (strict === false ? statusStub : undefined)) === statusStub);
 check('两代都没有：返回 undefined，第三条通道跳过而不是抛错',

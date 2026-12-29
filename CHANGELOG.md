@@ -14,6 +14,27 @@
 
 ## [1.6.6] — 2026-12-13
 
+## [1.6.7] — 2026-12-30
+
+### 适配
+
+- **适配 DSH 0.4.0（0.4.0-rc.2 起）**：两处宿主表面在 0.4.0 改名，浏览器半侧原先照 0.3 写死，
+  继续在 0.4.0 上加载会整块失效，这里一并改掉：
+- **定时器服务键 `timer` → `std:timer`**：0.4.0-alpha.2 把 Cordis 官方服务收进 `std` 命名空间，
+  服务键改为 `std:timer`，`ctx.timer` 被移除。`inject` 里的 `'timer'` 换成 `'std:timer'`，三处
+  `ctx.timer.timeout(...)` 改为 `ctx.std.timer.timeout(...)`（0.4.0 的 Cordis 通过
+  `reflect.namespace("std")` 把 `ctx.std.timer` 映射到 `std:timer` 服务）。
+- **会话状态快照的关联服务名**：0.4.0-alpha.1 起 associated 服务名用冒号分隔，独立服务键由
+  `uiSession.sessionStatus` 改为 `uiSession:sessionStatus`。`resolveSessionStatus` 现在先问冒号名，
+  再退回旧的点号名（这一代 Cordis 仍会把点号静默规范化成冒号，两代都能取到同一个只读快照），
+  `ctx.uiSession.sessionStatus` 字段回退分支保留。
+- `package.json` 声明 `engines.dsh: ^0.4.0-rc.2`（运行版本即下界，预发布后缀照抄），
+  让 0.4.0 之前的宿主明确拒绝、0.4.0 起正常装载。
+
+### 自检
+
+- 契约自检补 2 条：0.4.0 冒号服务名取快照、冒号取不到再退回点号名。
+
 ### 修复
 
 - **DSH 0.3 上浏览器半侧整块加载失败（`cannot get property "uiSession.sessionStatus" without inject`）**：

@@ -607,7 +607,7 @@ const closeTo = (actual, expected, epsilon = 1e-3) => typeof actual === 'number'
 console.log('模块与文案');
 check('浏览器半侧模块 id 与包名一致（@hawkongz/dsh-task-reminder）', definition.id === '@hawkongz/dsh-task-reminder', definition.id);
 check('插件形状正确（name / inject / apply）', plugin.name === 'dsh-task-reminder' && typeof plugin.apply === 'function'
-	&& JSON.stringify(plugin.inject) === JSON.stringify(['slots', 'locale', 'sessions', 'remote', 'uiSession', 'uiWorkspace', 'timer']), JSON.stringify(plugin.inject));
+	&& JSON.stringify(plugin.inject) === JSON.stringify(['slots', 'locale', 'sessions', 'remote', 'uiSession', 'uiWorkspace', 'std:timer']), JSON.stringify(plugin.inject));
 // 顶层一个声明都不许有：这份脚本可能被重新求值（HMR / 再次装载），顶层 `const`
 // 会进全局词法环境，第二次求值直接抛「已声明」而让整个插件失效。这里用间接
 // eval 在全局作用域连跑两次 —— 还有顶层声明就会在这里炸。
@@ -960,13 +960,15 @@ const ctxStub = {
 			return Promise.resolve();
 		},
 	},
-	timer: {
-		timeout(fn, ms) {
-			const entry = { fn, ms, cancelled: false, fired: false };
-			timerEntries.push(entry);
-			return () => {
-				entry.cancelled = true;
-			};
+	std: {
+		timer: {
+			timeout(fn, ms) {
+				const entry = { fn, ms, cancelled: false, fired: false };
+				timerEntries.push(entry);
+				return () => {
+					entry.cancelled = true;
+				};
+			},
 		},
 	},
 };
@@ -3442,7 +3444,7 @@ plugin2.apply({
 	remote: { $on: () => () => {} },
 	uiSession: { sessionStatus: { getSnapshot: () => new Map(), subscribe: () => () => {} } },
 	uiWorkspace: { openSession: () => {} },
-	timer: { timeout: () => () => {} },
+	std: { timer: { timeout: () => () => {} } },
 });
 check('第二次装载同样只建 context 与预热音，不排可闻提示音', audioLog2.contexts === 1 && audioLog2.oscillators === 1 && audioLog2.gains === 1, JSON.stringify(audioLog2));
 await settle();

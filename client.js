@@ -140,7 +140,7 @@
  *    （切会话要一拍才落地，免得把上一次的视图对了一遍就收工），核对不上就继续
  *    重试，到上限记 'other-session'。每次的结果记在
  *    `state().stats.lastQuestionJump`（aligned / no-column / other-session /
- *    no-question / no-scroller / timeout）。轮询定时器挂 ctx.timer，卸载即取消。
+ *    no-question / no-scroller / timeout）。轮询定时器挂 ctx.std.timer，卸载即取消。
  * 9. 所有资源（字典、$on 订阅、sessionStatus 订阅、定时器、排障钩子）都挂
  *    ctx.effect，插件卸载时整体回收。
  * 10. 子智能体过滤只认列表行上的 `origin === 'subagent'`（官方侧边栏判定子会话
@@ -433,7 +433,7 @@ function installNotificationClickRelay(scope) {
 		 * 版本号，随排障钩子暴露。必须与 package.json 的 version 一致：
 		 * 自检里有一条断言直接比这两处，版本漂了就会红。
 		 */
-		const PLUGIN_VERSION = '1.6.6';
+		const PLUGIN_VERSION = '1.6.7';
 
 		/**
 		 * 这份客户端代码的「排障代号」：改了留痕 / 跳转逻辑就 +1。
@@ -2660,23 +2660,26 @@ function installNotificationClickRelay(scope) {
 		//#endregion
 
 		/**
-		 * 取「会话状态快照」的只读来源，兼容两代宿主：
-		 *   - DSH 0.2.3 起（含 0.3）：`sessionStatus` 是独立服务 `uiSession.sessionStatus`。
+		 * 取「会话状态快照」的只读来源，兼容多代宿主：
+		 *   - DSH 0.2.3 起（含 0.3、0.4）：`sessionStatus` 是独立服务 `uiSession:sessionStatus`。
 		 *     Cordis 的 Service 会拿服务名做 associate，读 `ctx.uiSession.sessionStatus`
 		 *     会被改写成「读上下文属性 uiSession.sessionStatus」，没在 `inject` 里声明就抛
 		 *     `cannot get property "uiSession.sessionStatus" without inject`。
 		 *     又不能真把它写进 `inject`：0.2.2 及更早根本没有这个服务，声明成必需依赖
 		 *     会让插件在那代宿主上永远停在未激活。所以用不查 inject 的 `ctx.get()` 取。
+		 *     0.4.0 起 associated 服务名用冒号分隔（`uiSession:sessionStatus`）；旧名字
+		 *     `uiSession.sessionStatus` 在这一代会被 Cordis 静默规范化成冒号名，所以两个都试，
+		 *     先把当前世代的名字问在前，再退回旧写法，前后代都能取到。
 		 *   - DSH 0.2.2 及更早：就是 `uiSession` 服务上的同名普通字段。
-		 * 两代取到的是同一个只读快照（getSnapshot / subscribe）。
+		 * 各代取到的是同一个只读快照（getSnapshot / subscribe）。
 		 * @param uiSession - `uiSession` 服务。
 		 * @param get - `ctx.get`；自检桩可以没有。
-		 * @returns 只读快照；两代都取不到时为 undefined（第三条通道跳过，另外两条不受影响）。
+		 * @returns 只读快照；各代都取不到时为 undefined（第三条通道跳过，另外两条不受影响）。
 		 */
 		function resolveSessionStatus(uiSession, get) {
 			if (typeof get === 'function') {
 				try {
-					const nested = get('uiSession.sessionStatus') ?? get('uiSession.sessionStatus', false);
+					const nested = get('uiSession:sessionStatus') ?? get('uiSession.sessionStatus') ?? get('uiSession:sessionStatus', false) ?? get('uiSession.sessionStatus', false);
 					if (nested !== undefined && nested !== null) return nested;
 				} catch {
 					// 隔离 / 未提供的部署：当作没有这个服务。
@@ -2777,7 +2780,7 @@ function installNotificationClickRelay(scope) {
 			// 设置页最底部「检查更新」的状态：不持久化，每次打开设置页都从「还没查」开始。
 			const updateStore = createSnapshotStore(UPDATE_IDLE);
 			/**
-			 * 卸载标记。`ctx.timer` 的 deadline 会随插件卸载一起取消，卸载 effect 也
+			 * 卸载标记。`ctx.std.timer` 的 deadline 会随插件卸载一起取消，卸载 effect 也
 			 * 会取消所有在途分类 token；但这个标记是最后一道闸：卸载（热重载 / 停用 /
 			 * 页面换新实例）之后落地的异步结果一律不弹窗、不放音、不计数 —— 在一个
 			 * 已经不属于自己的实例上。所有「等异步结果再动提醒」的路径都先看它。
@@ -2894,7 +2897,7 @@ function installNotificationClickRelay(scope) {
 			const CLASSIFY_DEADLINE_MS = 700;
 			const recentReports = new Map(); // sessionId → { kind, notification, at, turn, cancel }
 			/**
-			 * `trackReport` 的 5 秒遗忘定时器句柄。它们不进 ctx.timer（只是账本清理，
+			 * `trackReport` 的 5 秒遗忘定时器句柄。它们不进 ctx.std.timer（只是账本清理，
 			 * 不是提醒逻辑），但要能在卸载时 clear：否则热重载后旧实例的定时器还会
 			 * 醒一次。`entry.cancel` 负责单条回收。
 			 */
@@ -3205,7 +3208,7 @@ function installNotificationClickRelay(scope) {
 					setLastQuestionJump({ sessionId, result, attempts, at: Date.now() });
 				};
 				const schedule = () => {
-					const cancel = ctx.timer.timeout(() => {
+					const cancel = ctx.std.timer.timeout(() => {
 						questionTimers.delete(cancel);
 						step();
 					}, QUESTION_POLL_MS);
@@ -3357,7 +3360,7 @@ function installNotificationClickRelay(scope) {
 			 * @param escalated - 已经升级过一次（不再升级）。
 			 */
 			const verifyJumpMounted = (id, via, attempt = 0, escalated = false) => {
-				const cancel = ctx.timer.timeout(() => {
+				const cancel = ctx.std.timer.timeout(() => {
 					questionTimers.delete(cancel);
 					const column = pickConversationColumn(document, id);
 					const mounted = mountedSessionId(column);
@@ -3960,7 +3963,7 @@ function installNotificationClickRelay(scope) {
 				// 排障轨迹：最近几条停止报告（复现双弹时看 sessionId 是否相同）。
 				stats.recentStops.push({ kind, sessionId, at: entry.at });
 				if (stats.recentStops.length > 6) stats.recentStops.shift();
-				// 遗忘定时器不进 ctx.timer：它只是账本清理，卸载时统一 clear；
+				// 遗忘定时器不进 ctx.std.timer：它只是账本清理，卸载时统一 clear；
 				// 到点时若条目已换人（新报告）或已不在册，就不删。
 				const handle = setTimeout(() => {
 					reportForgetTimers.delete(handle);
@@ -4225,7 +4228,7 @@ function installNotificationClickRelay(scope) {
 					// 迟到分类可以纠正，见 correctLateClassification）。
 					reportCompletion(sessionId, source, null, token);
 				};
-				token.deadline = ctx.timer.timeout(() => {
+				token.deadline = ctx.std.timer.timeout(() => {
 					if (token.cancelled || token.settled) return;
 					if (completing.get(sessionId) !== token) return; // token 已被新分类接管
 					token.deadline = null;
@@ -4780,7 +4783,7 @@ function installNotificationClickRelay(scope) {
 
 		return {
 			name: 'dsh-task-reminder',
-			inject: ['slots', 'locale', 'sessions', 'remote', 'uiSession', 'uiWorkspace', 'timer'],
+			inject: ['slots', 'locale', 'sessions', 'remote', 'uiSession', 'uiWorkspace', 'std:timer'],
 			apply,
 			// 纯函数与常量出口：Node 自检直接校验，不参与运行时行为。
 			// 每个键都要有读者（自检或文档）；没有读者的出口会在发布前被清掉。
